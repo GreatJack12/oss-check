@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>oss-check — Claude for Open Source Eligibility Checker</title>
+  <meta name="description" content="Unofficial checker for the Claude for Open Source Active Contributors threshold: 100+ merged external PRs in the last 12 months. No login required.">
+  <meta property="og:title" content="oss-check — Check your 100 merged external PRs">
+  <meta property="og:description" content="Paste a GitHub username to check your last-12-months merged external PR count, repo breakdown, and copy a ready-made application summary. Unofficial, zero login.">
+  <style>
+    :root {
+      --bg: #0f1114;
+      --surface: #15181d;
+      --border: #252a32;
+      --text: #e6e9ef;
+      --muted: #8b93a1;
+      --accent: #22c55e;
+      --warn: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      background: var(--accent);
+      border-radius: 2px;
+      display: inline-block;
+    }
+    header nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+    }
+    header nav a:hover { color: var(--text); }
+    .intro {
+      margin: 28px 0 22px;
+    }
+    .intro h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .intro p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    form {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 11px 14px;
+      font-family: var(--mono);
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #08120c;
+      border: none;
+      border-radius: 6px;
+      padding: 11px 18px;
+      font-weight: 650;
+      font-size: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    button.ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    button.ghost:hover { border-color: var(--muted); }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0 0 28px;
+    }
+    .hint a { color: var(--text); text-decoration: none; border-bottom: 1px solid var(--border); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 22px;
+      margin-bottom: 16px;
+    }
+    .verdict-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .score {
+      font-family: var(--mono);
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+    }
+    .score span { color: var(--muted); font-size: 22px; font-weight: 500; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+    .badge.ok { color: var(--accent); border-color: rgba(34, 197, 94, 0.4); }
+    .badge.pending { color: var(--warn); border-color: rgba(245, 158, 11, 0.4); }
+    .progress {
+      height: 8px;
+      background: #0b0d10;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      margin: 18px 0;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+    .progress-fill.pending { background: var(--warn); }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-value { font-family: var(--mono); font-size: 20px; font-weight: 650; margin-top: 2px; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+    h2 {
+      font-size: 13px;
+      font-family: var(--mono);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    .bars {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 6px;
+      align-items: end;
+      height: 84px;
+    }
+    .bar-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+    .bar-rect {
+      width: 100%;
+      background: var(--accent);
+      border-radius: 2px 2px 0 0;
+      min-height: 2px;
+      opacity: 0.85;
+    }
+    .bar-rect.zero { background: var(--border); opacity: 1; }
+    .bar-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .repo-row {
+      display: grid;
+      grid-template-columns: 1fr auto 90px;
+      gap: 12px;
+      align-items: center;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(37, 42, 50, 0.7);
+      font-size: 13px;
+    }
+    .repo-row:last-child { border-bottom: none; }
+    .repo-row a {
+      color: var(--text);
+      text-decoration: none;
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .repo-row a:hover { color: var(--accent); }
+    .repo-count { font-family: var(--mono); color: var(--muted); }
+    .mini-bar {
+      height: 6px;
+      background: #0b0d10;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .mini-bar div { height: 100%; background: var(--accent); }
+    .pr-list { list-style: none; padding: 0; margin: 0; }
+    .pr-list li {
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(37, 42, 50, 0.7);
+      font-size: 13px;
+      display: flex;
+      gap: 10px;
+      justify-content: space-between;
+    }
+    .pr-list li:last-child { border-bottom: none; }
+    .pr-list a { color: var(--text); text-decoration: none; }
+    .pr-list a:hover { color: var(--accent); }
+    .pr-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .error {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      font-size: 14px;
+    }
+    .notice {
+      font-size: 12px;
+      color: var(--warn);
+      margin-top: 12px;
+    }
+    pre.blurb {
+      margin: 0;
+      white-space: pre-wrap;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--text);
+      background: #0b0d10;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+    }
+    footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    footer code { font-family: var(--mono); color: var(--text); }
+    .hidden { display: none; }
+    @media (max-width: 560px) {
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+      .repo-row { grid-template-columns: 1fr auto; }
+      .mini-bar { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span class="brand-dot"></span>oss-check</div>
+      <nav><a href="https://github.com/GreatJack12/oss-check">GitHub</a></nav>
+    </header>
+
+    <section class="intro">
+      <h1>Check your 100 merged external PRs</h1>
+      <p>Unofficial checker for the Claude for Open Source Active Contributors rule (100+ PRs merged into repos you don't own in the last 12 months). Public GitHub API, no login.</p>
+    </section>
+
+    <form id="checkForm" autocomplete="off">
+      <input id="usernameInput" type="text" placeholder="GitHub username (e.g. GreatJack12)" aria-label="GitHub username" required>
+      <button id="checkButton" type="submit">Check</button>
+    </form>
+    <p class="hint">
+      Example: <a href="?user=GreatJack12" id="exampleLink">GreatJack12</a> ·
+      Hit rate limits? Run <code>npx github:GreatJack12/oss-check &lt;user&gt;</code> (uses your <code>gh</code> login).
+    </p>
+
+    <div id="statusError" class="card error hidden" role="alert"></div>
+    <div id="results" class="hidden"></div>
+
+    <footer>
+      Unofficial community tool — not affiliated with Anthropic. Only estimates the <strong>Active Contributors</strong> rule from public GitHub PR search data; subtract any organization repos you own yourself. No cookies, no tracking, no tokens stored.
+    </footer>
+  </main>
+
+  <script type="module">
+    import {
+      buildMergedSearchQuery,
+      buildOpenSearchQuery,
+      DEFAULT_TARGET,
+      extractRepoFromItem,
+      formatApplicationBlurb,
+      formatMarkdownSummary,
+      getWindowStartDate,
+      summarizeMergedPrs,
+    } from './src/check.js';
+
+    const form = document.getElementById('checkForm');
+    const input = document.getElementById('usernameInput');
+    const button = document.getElementById('checkButton');
+    const errorBox = document.getElementById('statusError');
+    const results = document.getElementById('results');
+
+    function esc(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function fetchSearch(query, maxPages = 3) {
+      const items = [];
+      let totalCount = 0;
+      for (let page = 1; page <= maxPages; page += 1) {
+        const url = `https://api.github.com/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=${page}&sort=updated&order=desc`;
+        const res = await fetch(url, { headers: { Accept: 'application/vnd.github+json' } });
+        if (!res.ok) {
+          if (res.status === 403 || res.status === 429) {
+            throw new Error('GitHub public API rate limit reached (10 searches/min unauthenticated). Wait a minute or run: npx github:GreatJack12/oss-check <username>');
+          }
+          if (res.status === 422) {
+            throw new Error('GitHub could not find that user or rejected the search query.');
+          }
+          throw new Error(`GitHub API error (HTTP ${res.status}).`);
+        }
+        const data = await res.json();
+        totalCount = data.total_count ?? items.length;
+        const batch = Array.isArray(data.items) ? data.items : [];
+        items.push(...batch);
+        if (batch.length < 100 || items.length >= totalCount) break;
+      }
+      return { items, totalCount, truncated: totalCount > items.length };
+    }
+
+    function render(summary, openPrs) {
+      const pct = Math.min(100, Math.round((summary.totalExternal / summary.target) * 100));
+      const maxMonth = Math.max(1, ...summary.monthly.map((m) => m.count));
+      const maxRepo = Math.max(1, ...summary.topRepos.map((r) => r.count));
+      const blurb = formatApplicationBlurb(summary);
+      const md = formatMarkdownSummary(summary);
+      const shareUrl = `${location.origin}${location.pathname}?user=${encodeURIComponent(summary.username)}`;
+
+      const monthBars = summary.monthly.map((m) => {
+        const h = m.count === 0 ? 4 : Math.max(8, Math.round((m.count / maxMonth) * 64));
+        return `<div class="bar-col" title="${m.month}: ${m.count} PRs">
+          <div class="bar-rect ${m.count === 0 ? 'zero' : ''}" style="height:${h}px"></div>
+          <span class="bar-label">${m.month.slice(5)}</span>
+        </div>`;
+      }).join('');
+
+      const repoRows = summary.topRepos.slice(0, 12).map((r) => {
+        const w = Math.max(4, Math.round((r.count / maxRepo) * 100));
+        return `<div class="repo-row">
+          <a href="https://github.com/${esc(r.repo)}" target="_blank" rel="noreferrer">${esc(r.repo)}</a>
+          <span class="repo-count">${r.count}</span>
+          <div class="mini-bar"><div style="width:${w}%"></div></div>
+        </div>`;
+      }).join('');
+
+      const openHtml = openPrs.length > 0
+        ? `<div class="card">
+            <h2>Open external PRs (${openPrs.length})</h2>
+            <ul class="pr-list">${openPrs.slice(0, 10).map((pr) =>
+              `<li><a href="${esc(pr.url)}" target="_blank" rel="noreferrer">${esc(pr.title)}</a><span class="pr-meta">${esc(pr.repo)}#${pr.number}</span></li>`
+            ).join('')}</ul>
+          </div>`
+        : '';
+
+      results.innerHTML = `
+        <div class="card">
+          <div class="verdict-row">
+            <div class="score">${summary.totalExternal} <span>/ ${summary.target}</span></div>
+            <div class="badge ${summary.eligible ? 'ok' : 'pending'}">${
+              summary.eligible ? 'Meets 100+ threshold' : `${summary.remaining} more to go`
+            }</div>
+          </div>
+          <div class="progress"><div class="progress-fill ${summary.eligible ? '' : 'pending'}" style="width:${pct}%"></div></div>
+          <div class="stats-grid">
+            <div><div class="stat-label">Unique repos</div><div class="stat-value">${summary.uniqueRepos}</div></div>
+            <div><div class="stat-label">Unique owners</div><div class="stat-value">${summary.uniqueOwners}</div></div>
+            <div><div class="stat-label">Since</div><div class="stat-value">${esc(summary.sinceDate)}</div></div>
+          </div>
+          ${summary.truncated ? `<p class="notice">GitHub reported ${summary.searchTotal} total matching PRs; only the newest 300 were scanned in the browser. Use the CLI for full counts.</p>` : ''}
+          <div class="actions">
+            <button type="button" class="ghost" id="copyLinkBtn">Copy share link</button>
+            <button type="button" class="ghost" id="copyMdBtn">Copy markdown</button>
+            <button type="button" class="ghost" id="copyBlurbBtn">Copy application summary</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Merged external PRs by month (UTC)</h2>
+          <div class="bars">${monthBars}</div>
+        </div>
+
+        <div class="card">
+          <h2>Top external repositories</h2>
+          ${repoRows || '<p class="hint" style="margin:0">No merged external PRs found in the last 12 months.</p>'}
+        </div>
+
+        ${openHtml}
+
+        <div class="card">
+          <h2>Draft application summary</h2>
+          <pre class="blurb" id="blurbText">${esc(blurb)}</pre>
+        </div>
+      `;
+      results.classList.remove('hidden');
+
+      const bindCopy = (id, text, label) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = label; }, 1400);
+          } catch {
+            btn.textContent = 'Copy blocked';
+          }
+        });
+      };
+      bindCopy('copyLinkBtn', shareUrl, 'Copy share link');
+      bindCopy('copyMdBtn', md, 'Copy markdown');
+      bindCopy('copyBlurbBtn', blurb, 'Copy application summary');
+    }
+
+    async function runCheck(rawUsername) {
+      const username = rawUsername.replace(/^@/, '').trim();
+      if (!username) return;
+      errorBox.classList.add('hidden');
+      results.classList.add('hidden');
+      button.disabled = true;
+      button.textContent = 'Checking...';
+
+      const nextUrl = new URL(location.href);
+      nextUrl.searchParams.set('user', username);
+      history.replaceState(null, '', nextUrl);
+
+      try {
+        const sinceDate = getWindowStartDate();
+        const merged = await fetchSearch(buildMergedSearchQuery(username, sinceDate), 3);
+        const summary = summarizeMergedPrs(merged.items, username, {
+          target: DEFAULT_TARGET,
+          sinceDate,
+          totalCount: merged.totalCount,
+          truncated: merged.truncated,
+        });
+        let openPrs = [];
+        try {
+          const open = await fetchSearch(buildOpenSearchQuery(username), 1);
+          openPrs = open.items
+            .map((p) => ({ repo: extractRepoFromItem(p), number: p.number, title: p.title, url: p.html_url }))
+            .filter((p) => p.repo && !p.repo.toLowerCase().startsWith(`${username.toLowerCase()}/`));
+        } catch {
+          openPrs = [];
+        }
+        render(summary, openPrs);
+      } catch (err) {
+        errorBox.textContent = err.message || 'Could not check GitHub right now.';
+        errorBox.classList.remove('hidden');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Check';
+      }
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runCheck(input.value);
+    });
+
+    const preset = new URLSearchParams(location.search).get('user');
+    if (preset) {
+      input.value = preset;
+      runCheck(preset);
+    }
+  </script>
+</body>
+</html>

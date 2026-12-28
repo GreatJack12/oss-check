@@ -1,0 +1,39 @@
+{
+  "name": "oss-check",
+  "version": "1.0.0",
+  "description": "Unofficial checker for the Claude for Open Source Active Contributors threshold (100+ merged external PRs in the last 12 months).",
+  "type": "module",
+  "license": "MIT",
+  "author": "GreatJack12",
+  "homepage": "https://greatjack12.github.io/oss-check/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GreatJack12/oss-check.git"
+  },
+  "bugs": {
+    "url": "https://github.com/GreatJack12/oss-check/issues"
+  },
+  "bin": {
+    "oss-check": "bin/oss-check.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "github",
+    "open-source",
+    "claude",
+    "pull-requests",
+    "cli",
+    "oss"
+  ]
+}
