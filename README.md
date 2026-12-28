@@ -16,7 +16,10 @@ No install needed:
 
 ```bash
 npx github:GreatJack12/oss-check <github-username>
+npx github:GreatJack12/oss-check find --lang javascript   # find fresh, unclaimed issues
 ```
+
+`find` searches for open, unassigned `good first issue` / `help wanted` tickets with 0–2 comments created in the last 14 days — and when `gh` is logged in, prints each repo's **median PR merge time** so you can spot fast-merging maintainers right away.
 
 Options:
 

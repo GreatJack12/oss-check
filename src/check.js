@@ -215,3 +215,113 @@ export function formatCliReport(summary, openPrs = null) {
   );
   return lines.join('\n');
 }
+
+/**
+ * Returns the UTC date string (YYYY-MM-DD) `days` before `now`.
+ */
+export function getDaysAgoDate(days = 14, now = new Date()) {
+  const safeDays = Number.isFinite(days) && days > 0 ? Math.floor(days) : 14;
+  const start = new Date(now.getTime() - safeDays * 86400000);
+  return start.toISOString().slice(0, 10);
+}
+
+/**
+ * Builds a GitHub issue search query for fresh, unclaimed issues with low competition.
+ */
+export function buildFindIssuesQuery({ label = 'good first issue', language = '', sinceDate = getDaysAgoDate(14), maxComments = 2 } = {}) {
+  const parts = ['is:issue', 'is:open', 'no:assignee'];
+  if (label) parts.push(`label:"${String(label).replace(/"/g, '')}"`);
+  if (Number.isFinite(maxComments) && maxComments >= 0) {
+    parts.push(`comments:0..${Math.floor(maxComments)}`);
+  }
+  if (sinceDate) parts.push(`created:>=${sinceDate}`);
+  if (language) parts.push(`language:${String(language).trim()}`);
+  return parts.join(' ');
+}
+
+/**
+ * Computes median merge time in hours from merged PR objects containing created/merged timestamps.
+ * Returns null when no valid timestamps exist.
+ */
+export function computeMedianMergeHours(prs) {
+  const hours = [];
+  for (const pr of prs || []) {
+    const created = Date.parse(pr.created_at || pr.createdAt || '');
+    const merged = Date.parse(pr.merged_at || pr.mergedAt || pr.closed_at || pr.closedAt || '');
+    if (Number.isFinite(created) && Number.isFinite(merged) && merged >= created) {
+      hours.push((merged - created) / 3600000);
+    }
+  }
+  if (!hours.length) return null;
+  hours.sort((a, b) => a - b);
+  const mid = Math.floor(hours.length / 2);
+  return hours.length % 2 === 1 ? hours[mid] : (hours[mid - 1] + hours[mid]) / 2;
+}
+
+export function formatMergeSpeed(hours) {
+  if (!Number.isFinite(hours) || hours < 0) return 'unknown';
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
+  if (hours < 48) return `${hours < 10 ? hours.toFixed(1) : Math.round(hours)}h`;
+  return `${(hours / 24).toFixed(1)}d`;
+}
+
+/**
+ * Normalizes and ranks issue search results to surface low-competition, fresh issues first.
+ */
+export function rankCandidateIssues(items, { limit = 20, maxPerRepo = 2 } = {}) {
+  const list = [];
+  const seen = new Set();
+  for (const item of items || []) {
+    if (item?.pull_request) continue;
+    if (Array.isArray(item?.assignees) && item.assignees.length > 0) continue;
+    const repo = extractRepoFromItem(item);
+    if (!repo) continue;
+    const key = `${repo}#${item.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      repo,
+      number: item.number,
+      title: item.title || '',
+      url: item.html_url || item.url || `https://github.com/${repo}/issues/${item.number}`,
+      comments: Number.isFinite(item.comments) ? item.comments : (Array.isArray(item.comments) ? item.comments.length : 0),
+      labels: Array.isArray(item.labels) ? item.labels.map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean) : [],
+      createdAt: item.created_at || item.createdAt || '',
+      updatedAt: item.updated_at || item.updatedAt || '',
+    });
+  }
+  const repoFrequency = new Map();
+  for (const issue of list) {
+    repoFrequency.set(issue.repo, (repoFrequency.get(issue.repo) || 0) + 1);
+  }
+  list.sort((a, b) => {
+    if (a.comments !== b.comments) return a.comments - b.comments;
+    const fa = repoFrequency.get(a.repo) || 0;
+    const fb = repoFrequency.get(b.repo) || 0;
+    if (fa !== fb) return fb - fa;
+    return String(b.updatedAt).localeCompare(String(a.updatedAt));
+  });
+  const cap = Number.isFinite(maxPerRepo) && maxPerRepo > 0 ? Math.floor(maxPerRepo) : Infinity;
+  const maxItems = Math.max(1, Math.floor(limit));
+  const picked = [];
+  const usedPerRepo = new Map();
+  for (const issue of list) {
+    const used = usedPerRepo.get(issue.repo) || 0;
+    if (used >= cap) continue;
+    usedPerRepo.set(issue.repo, used + 1);
+    picked.push(issue);
+    if (picked.length >= maxItems) break;
+  }
+  return picked;
+}
+
+export function formatFindReport(issues, mergeSpeeds = new Map()) {
+  if (!issues.length) return 'No matching unclaimed issues found. Try a wider --days window or different --label.';
+  const lines = [`Found ${issues.length} unclaimed issue${issues.length === 1 ? '' : 's'}:`];
+  for (const issue of issues) {
+    const speed = mergeSpeeds.has(issue.repo) ? ` · median merge ${formatMergeSpeed(mergeSpeeds.get(issue.repo))}` : '';
+    lines.push(`  ${issue.repo}#${issue.number} [c=${issue.comments}${speed}] ${issue.title}`);
+    lines.push(`    ${issue.url}`);
+  }
+  return lines.join('\n');
+}

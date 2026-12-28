@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildFindIssuesQuery,
   buildMergedSearchQuery,
+  computeMedianMergeHours,
   formatApplicationBlurb,
   formatCliReport,
+  formatFindReport,
   formatMarkdownSummary,
+  formatMergeSpeed,
+  getDaysAgoDate,
   getWindowStartDate,
+  rankCandidateIssues,
   summarizeMergedPrs,
 } from '../src/check.js';
 
@@ -69,4 +75,36 @@ test('summarizeMergedPrs flags truncated search results', () => {
   const s = summarizeMergedPrs(items, 'dev', { now: NOW, totalCount: 450 });
   assert.equal(s.truncated, true);
   assert.equal(s.searchTotal, 450);
+});
+
+test('buildFindIssuesQuery, rankCandidateIssues, and merge speed helpers work cleanly', () => {
+  assert.equal(getDaysAgoDate(14, NOW), '2026-12-14');
+  const q = buildFindIssuesQuery({ label: 'good first issue', language: 'javascript', sinceDate: '2026-12-14', maxComments: 2 });
+  assert.equal(q, 'is:issue is:open no:assignee label:"good first issue" comments:0..2 created:>=2026-12-14 language:javascript');
+
+  const items = [
+    { number: 1, title: 'assigned', assignees: [{ login: 'someone' }], comments: 0, repository_url: 'https://api.github.com/repos/a/b', updated_at: '2026-12-27T00:00:00Z' },
+    { number: 2, title: 'is a pr', pull_request: {}, comments: 0, repository_url: 'https://api.github.com/repos/a/b', updated_at: '2026-12-27T00:00:00Z' },
+    { number: 3, title: 'older 2c', comments: 2, repository_url: 'https://api.github.com/repos/c/d', updated_at: '2026-12-27T00:00:00Z' },
+    { number: 4, title: 'fresh 0c', comments: 0, repository_url: 'https://api.github.com/repos/e/f', updated_at: '2026-12-28T00:00:00Z' },
+    { number: 5, title: 'dup repo 2', comments: 0, repository_url: 'https://api.github.com/repos/e/f', updated_at: '2026-12-28T00:00:00Z' },
+    { number: 6, title: 'dup repo 3 capped', comments: 0, repository_url: 'https://api.github.com/repos/e/f', updated_at: '2026-12-28T00:00:00Z' },
+  ];
+  const ranked = rankCandidateIssues(items, { limit: 10 });
+  assert.equal(ranked.length, 3);
+  assert.equal(ranked[0].title, 'fresh 0c');
+  assert.equal(ranked[2].title, 'older 2c');
+
+  const median = computeMedianMergeHours([
+    { created_at: '2026-12-28T00:00:00Z', merged_at: '2026-12-28T01:00:00Z' },
+    { created_at: '2026-12-28T00:00:00Z', merged_at: '2026-12-28T02:00:00Z' },
+    { created_at: '2026-12-28T00:00:00Z', merged_at: '2026-12-28T06:00:00Z' },
+  ]);
+  assert.equal(median, 2);
+  assert.equal(formatMergeSpeed(0.5), '30m');
+  assert.equal(formatMergeSpeed(2), '2.0h');
+  assert.equal(formatMergeSpeed(72), '3.0d');
+
+  const report = formatFindReport(ranked, new Map([['e/f', 2]]));
+  assert.match(report, /e\/f#4 \[c=0 · median merge 2\.0h\] fresh 0c/);
 });

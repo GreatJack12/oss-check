@@ -7,39 +7,55 @@
 
 import { execFileSync } from 'node:child_process';
 import {
+  buildFindIssuesQuery,
   buildMergedSearchQuery,
   buildOpenSearchQuery,
+  computeMedianMergeHours,
   DEFAULT_TARGET,
   extractRepoFromItem,
   formatApplicationBlurb,
   formatCliReport,
+  formatFindReport,
   formatMarkdownSummary,
+  getDaysAgoDate,
   getWindowStartDate,
+  rankCandidateIssues,
   summarizeMergedPrs,
 } from '../src/check.js';
 
 function parseArgs(argv) {
   const opts = {
+    mode: 'check',
     username: '',
     target: DEFAULT_TARGET,
+    label: 'good first issue',
+    language: '',
+    days: 14,
+    limit: 15,
     json: false,
     markdown: false,
     blurb: false,
     open: false,
     help: false,
   };
-  for (let i = 0; i < argv.length; i += 1) {
+  let start = 0;
+  if (argv[0] === 'find') {
+    opts.mode = 'find';
+    start = 1;
+  }
+  for (let i = start; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--json') opts.json = true;
     else if (arg === '--markdown' || arg === '--md') opts.markdown = true;
     else if (arg === '--blurb') opts.blurb = true;
     else if (arg === '--open') opts.open = true;
-    else if (arg === '--target' && argv[i + 1]) {
-      opts.target = Number(argv[++i]);
-    } else if (!arg.startsWith('-') && !opts.username) {
-      opts.username = arg.replace(/^@/, '').trim();
-    }
+    else if (arg === '--label' && argv[i + 1]) opts.label = argv[++i];
+    else if ((arg === '--lang' || arg === '--language') && argv[i + 1]) opts.language = argv[++i];
+    else if (arg === '--days' && argv[i + 1]) opts.days = Number(argv[++i]);
+    else if (arg === '--limit' && argv[i + 1]) opts.limit = Number(argv[++i]);
+    else if (arg === '--target' && argv[i + 1]) opts.target = Number(argv[++i]);
+    else if (!arg.startsWith('-') && !opts.username) opts.username = arg.replace(/^@/, '').trim();
   }
   return opts;
 }
@@ -79,17 +95,48 @@ async function fetchRestSearch(query, maxPages = 5) {
   return { items, totalCount, truncated: totalCount > items.length };
 }
 
+async function runFind(opts) {
+  const sinceDate = getDaysAgoDate(opts.days);
+  const query = buildFindIssuesQuery({
+    label: opts.label,
+    language: opts.language,
+    sinceDate,
+    maxComments: 2,
+  });
+  const rest = await fetchRestSearch(query, 1);
+  const issues = rankCandidateIssues(rest.items, { limit: opts.limit });
+
+  const mergeSpeeds = new Map();
+  const uniqueRepos = [...new Set(issues.map((i) => i.repo))].slice(0, 6);
+  for (const repo of uniqueRepos) {
+    const prs = tryGhJson(['api', `repos/${repo}/pulls?state=closed&per_page=15&sort=updated&direction=desc`]);
+    if (Array.isArray(prs)) {
+      const mergedOnly = prs.filter((p) => p.merged_at);
+      const median = computeMedianMergeHours(mergedOnly);
+      if (median !== null) mergeSpeeds.set(repo, median);
+    }
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify({ query, issues, mergeSpeedHours: Object.fromEntries(mergeSpeeds) }, null, 2));
+  } else {
+    console.log(formatFindReport(issues, mergeSpeeds));
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
       [
         'oss-check [username] [options]',
+        'oss-check find [--label <label>] [--lang <lang>] [--days <n>] [--limit <n>] [--json]',
         '',
-        'Checks merged external PRs in the last 12 months (Active Contributors rule).',
+        'Checks merged external PRs in the last 12 months (Active Contributors rule),',
+        'or finds fresh, unclaimed open issues on active repos.',
         '',
         'Options:',
-        '  --open         Also list open external PRs (review/conflict flags via gh)',
+        '  --open         Also list open external PRs',
         '  --markdown     Output a copy-paste markdown table',
         '  --blurb        Output a plain-English application paragraph',
         '  --json         Output structured JSON',
@@ -97,6 +144,11 @@ async function main() {
         '  -h, --help     Show help',
       ].join('\n'),
     );
+    return;
+  }
+
+  if (opts.mode === 'find') {
+    await runFind(opts);
     return;
   }
 

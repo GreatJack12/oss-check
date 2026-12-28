@@ -287,6 +287,37 @@
       color: var(--muted);
     }
     footer code { font-family: var(--mono); color: var(--text); }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin: 22px 0 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
+    select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    select:focus { border-color: var(--accent); }
     .hidden { display: none; }
     @media (max-width: 560px) {
       .stats-grid { grid-template-columns: repeat(2, 1fr); }
@@ -307,17 +338,47 @@
       <p>Unofficial checker for the Claude for Open Source Active Contributors rule (100+ PRs merged into repos you don't own in the last 12 months). Public GitHub API, no login.</p>
     </section>
 
-    <form id="checkForm" autocomplete="off">
-      <input id="usernameInput" type="text" placeholder="GitHub username (e.g. GreatJack12)" aria-label="GitHub username" required>
-      <button id="checkButton" type="submit">Check</button>
-    </form>
-    <p class="hint">
-      Example: <a href="?user=GreatJack12" id="exampleLink">GreatJack12</a> ·
-      Hit rate limits? Run <code>npx github:GreatJack12/oss-check &lt;user&gt;</code> (uses your <code>gh</code> login).
-    </p>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" id="tabCheck" role="tab" aria-selected="true">Check progress</button>
+      <button type="button" class="tab-btn" id="tabFind" role="tab" aria-selected="false">Find issues</button>
+    </div>
 
-    <div id="statusError" class="card error hidden" role="alert"></div>
-    <div id="results" class="hidden"></div>
+    <div id="panelCheck">
+      <form id="checkForm" autocomplete="off">
+        <input id="usernameInput" type="text" placeholder="GitHub username (e.g. GreatJack12)" aria-label="GitHub username" required>
+        <button id="checkButton" type="submit">Check</button>
+      </form>
+      <p class="hint">
+        Example: <a href="?user=GreatJack12" id="exampleLink">GreatJack12</a> ·
+        Hit rate limits? Run <code>npx github:GreatJack12/oss-check &lt;user&gt;</code> (uses your <code>gh</code> login).
+      </p>
+
+      <div id="statusError" class="card error hidden" role="alert"></div>
+      <div id="results" class="hidden"></div>
+    </div>
+
+    <div id="panelFind" class="hidden">
+      <form id="findForm">
+        <select id="findLabel" aria-label="Issue label">
+          <option value="good first issue">good first issue</option>
+          <option value="help wanted">help wanted</option>
+        </select>
+        <select id="findLang" aria-label="Language">
+          <option value="">Any language</option>
+          <option value="javascript">JavaScript</option>
+          <option value="typescript">TypeScript</option>
+          <option value="python">Python</option>
+          <option value="go">Go</option>
+          <option value="rust">Rust</option>
+        </select>
+        <button id="findButton" type="submit">Search</button>
+      </form>
+      <p class="hint">
+        Finds fresh, unassigned issues with 0–2 comments from the last 14 days. For median PR merge times per repo, run <code>npx github:GreatJack12/oss-check find</code>.
+      </p>
+      <div id="findError" class="card error hidden" role="alert"></div>
+      <div id="findResults" class="hidden"></div>
+    </div>
 
     <footer>
       Unofficial community tool — not affiliated with Anthropic. Only estimates the <strong>Active Contributors</strong> rule from public GitHub PR search data; subtract any organization repos you own yourself. No cookies, no tracking, no tokens stored.
@@ -326,13 +387,16 @@
 
   <script type="module">
     import {
+      buildFindIssuesQuery,
       buildMergedSearchQuery,
       buildOpenSearchQuery,
       DEFAULT_TARGET,
       extractRepoFromItem,
       formatApplicationBlurb,
       formatMarkdownSummary,
+      getDaysAgoDate,
       getWindowStartDate,
+      rankCandidateIssues,
       summarizeMergedPrs,
     } from './src/check.js';
 
@@ -517,6 +581,62 @@
       input.value = preset;
       runCheck(preset);
     }
+
+    const tabCheck = document.getElementById('tabCheck');
+    const tabFind = document.getElementById('tabFind');
+    const panelCheck = document.getElementById('panelCheck');
+    const panelFind = document.getElementById('panelFind');
+    const findForm = document.getElementById('findForm');
+    const findLabel = document.getElementById('findLabel');
+    const findLang = document.getElementById('findLang');
+    const findButton = document.getElementById('findButton');
+    const findError = document.getElementById('findError');
+    const findResults = document.getElementById('findResults');
+
+    function setTab(mode) {
+      const isFind = mode === 'find';
+      tabCheck.classList.toggle('active', !isFind);
+      tabFind.classList.toggle('active', isFind);
+      tabCheck.setAttribute('aria-selected', String(!isFind));
+      tabFind.setAttribute('aria-selected', String(isFind));
+      panelCheck.classList.toggle('hidden', isFind);
+      panelFind.classList.toggle('hidden', !isFind);
+    }
+
+    tabCheck.addEventListener('click', () => setTab('check'));
+    tabFind.addEventListener('click', () => setTab('find'));
+
+    findForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      findError.classList.add('hidden');
+      findResults.classList.add('hidden');
+      findButton.disabled = true;
+      findButton.textContent = 'Searching...';
+      try {
+        const query = buildFindIssuesQuery({
+          label: findLabel.value,
+          language: findLang.value,
+          sinceDate: getDaysAgoDate(14),
+          maxComments: 2,
+        });
+        const data = await fetchSearch(query, 1);
+        const issues = rankCandidateIssues(data.items, { limit: 20 });
+        if (!issues.length) {
+          findResults.innerHTML = '<div class="card"><p class="hint" style="margin:0">No matching unclaimed issues found. Try a different label or language.</p></div>';
+        } else {
+          findResults.innerHTML = `<div class="card"><h2>Unclaimed issues (${issues.length})</h2><ul class="pr-list">${issues.map((issue) =>
+            `<li><a href="${esc(issue.url)}" target="_blank" rel="noreferrer">${esc(issue.title)}</a><span class="pr-meta">${esc(issue.repo)}#${issue.number} · ${issue.comments}c</span></li>`
+          ).join('')}</ul></div>`;
+        }
+        findResults.classList.remove('hidden');
+      } catch (err) {
+        findError.textContent = err.message || 'Could not search GitHub issues right now.';
+        findError.classList.remove('hidden');
+      } finally {
+        findButton.disabled = false;
+        findButton.textContent = 'Search';
+      }
+    });
   </script>
 </body>
 </html>
