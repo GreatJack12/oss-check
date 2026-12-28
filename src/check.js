@@ -17,8 +17,43 @@ export function getWindowStartDate(now = new Date()) {
  * Builds the GitHub issue/PR search query for merged PRs authored by `username`
  * in the last 12 months.
  */
-export function buildMergedSearchQuery(username, sinceDate = getWindowStartDate()) {
-  return `is:pr is:merged author:${username} merged:>=${sinceDate}`;
+export function buildMergedSearchQuery(username, sinceDate = getWindowStartDate(), untilDate) {
+  const range = untilDate ? `${sinceDate}..${untilDate}` : `>=${sinceDate}`;
+  return `is:pr is:merged author:${username} merged:${range}`;
+}
+
+/** GitHub's date ranges include both endpoints. Split on whole UTC days. */
+export function buildDateChunks(sinceDate, untilDate, chunks = 2) {
+  const day = 86_400_000;
+  const start = Date.parse(sinceDate);
+  const days = (Date.parse(untilDate) - start) / day + 1;
+  if (!Number.isInteger(days) || days < 1 || !Number.isInteger(chunks) || chunks < 1) {
+    throw new RangeError('Expected an ordered date range and a positive chunk count');
+  }
+  const count = Math.min(days, chunks);
+  const date = (offset) => new Date(start + offset * day).toISOString().slice(0, 10);
+  return Array.from({ length: count }, (_, i) => [
+    date(Math.floor(i * days / count)),
+    date(Math.floor((i + 1) * days / count) - 1),
+  ]);
+}
+
+/** Replace a capped result with smaller searches. Keep requests sequential. */
+export async function searchMergedWindow(sinceDate, untilDate, search) {
+  const result = await search(sinceDate, untilDate);
+  if (!result.truncated || sinceDate === untilDate) return result;
+
+  const combined = { items: [], totalCount: 0, truncated: false };
+  for (const [from, to] of buildDateChunks(sinceDate, untilDate)) {
+    const part = await searchMergedWindow(from, to, search);
+    combined.items.push(...part.items);
+    combined.totalCount += part.totalCount;
+    combined.truncated ||= part.truncated;
+  }
+  // An earlier total can reveal missing matches if the index changed between searches.
+  combined.totalCount = Math.max(result.totalCount, combined.totalCount);
+  combined.truncated ||= combined.totalCount > combined.items.length;
+  return combined;
 }
 
 export function buildOpenSearchQuery(username) {

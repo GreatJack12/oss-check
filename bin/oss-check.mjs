@@ -20,6 +20,7 @@ import {
   getDaysAgoDate,
   getWindowStartDate,
   rankCandidateIssues,
+  searchMergedWindow,
   summarizeMergedPrs,
 } from '../src/check.js';
 
@@ -69,10 +70,17 @@ function tryGhJson(args) {
   }
 }
 
-async function fetchRestSearch(query, maxPages = 5) {
+// A large search can span multiple windows of the public search API quota.
+let restResetAt = 0;
+async function fetchRestSearch(query, maxPages = 5, canSplit = false) {
   const items = [];
   let totalCount = 0;
   for (let page = 1; page <= maxPages; page += 1) {
+    const delay = restResetAt - Date.now();
+    if (delay > 0) {
+      console.error(`Waiting ${Math.ceil(delay / 1000)}s for GitHub's public search quota to reset.`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
     const url = `https://api.github.com/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=${page}&sort=updated&order=desc`;
     const res = await fetch(url, {
       headers: {
@@ -86,10 +94,15 @@ async function fetchRestSearch(query, maxPages = 5) {
         : `GitHub API returned HTTP ${res.status}.`;
       throw new Error(msg);
     }
+    if (res.headers?.get('x-ratelimit-remaining') === '0') {
+      restResetAt = Number(res.headers.get('x-ratelimit-reset')) * 1000 + 1000;
+    }
     const data = await res.json();
     totalCount = data.total_count ?? items.length;
     const batch = Array.isArray(data.items) ? data.items : [];
     items.push(...batch);
+    // Avoid paging through a result we already know must be split.
+    if (canSplit && totalCount > maxPages * 100) break;
     if (batch.length < 100 || items.length >= totalCount) break;
   }
   return { items, totalCount, truncated: totalCount > items.length };
@@ -163,35 +176,28 @@ async function main() {
     return;
   }
 
-  const sinceDate = getWindowStartDate();
-  const query = buildMergedSearchQuery(username, sinceDate);
-
-  let items = [];
-  let totalCount = 0;
-  let truncated = false;
-
-  // Prefer authenticated `gh` search for higher rate limits (up to 1000 results).
-  const ghMerged = tryGhJson([
-    'search', 'prs',
-    '--author', username,
-    '--merged',
-    '--merged-at', `>=${sinceDate}`,
-    '--limit', '500',
-    '--json', 'repository,number,title,url,closedAt',
-  ]);
-
-  if (Array.isArray(ghMerged)) {
-    items = ghMerged;
-    totalCount = ghMerged.length;
-    truncated = ghMerged.length >= 500;
-  } else {
-    const rest = await fetchRestSearch(query, 5);
-    items = rest.items;
-    totalCount = rest.totalCount;
-    truncated = rest.truncated;
-  }
+  const now = new Date();
+  const sinceDate = getWindowStartDate(now);
+  const untilDate = now.toISOString().slice(0, 10);
+  const { items, totalCount, truncated } = await searchMergedWindow(sinceDate, untilDate, async (from, to) => {
+    // gh only returns an array. At its limit we cannot tell whether more PRs exist.
+    const limit = 1000;
+    const prs = tryGhJson([
+      'search', 'prs',
+      '--author', username,
+      '--merged',
+      '--merged-at', `${from}..${to}`,
+      '--limit', String(limit),
+      '--json', 'repository,number,title,url,closedAt',
+    ]);
+    if (Array.isArray(prs)) {
+      return { items: prs, totalCount: prs.length, truncated: prs.length >= limit };
+    }
+    return fetchRestSearch(buildMergedSearchQuery(username, from, to), limit / 100, from !== to);
+  });
 
   const summary = summarizeMergedPrs(items, username, {
+    now,
     target: opts.target,
     sinceDate,
     totalCount,
