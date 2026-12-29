@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildDateChunks,
   buildFindIssuesQuery,
   buildMergedSearchQuery,
   computeMedianMergeHours,
@@ -12,6 +13,7 @@ import {
   getDaysAgoDate,
   getWindowStartDate,
   rankCandidateIssues,
+  searchMergedWindow,
   summarizeMergedPrs,
 } from '../src/check.js';
 
@@ -20,6 +22,67 @@ const NOW = new Date('2026-12-28T12:00:00Z');
 test('getWindowStartDate returns exact UTC date 12 months earlier', () => {
   assert.equal(getWindowStartDate(NOW), '2025-12-28');
   assert.match(buildMergedSearchQuery('GreatJack12', '2025-12-28'), /author:GreatJack12 merged:>=2025-12-28/);
+});
+
+test('date chunks include both endpoints and split leap day exactly once', () => {
+  assert.deepEqual(buildDateChunks('2024-02-28', '2024-03-02'), [
+    ['2024-02-28', '2024-02-29'],
+    ['2024-03-01', '2024-03-02'],
+  ]);
+  assert.deepEqual(buildDateChunks('2024-02-29', '2024-02-29'), [['2024-02-29', '2024-02-29']]);
+  assert.equal(buildMergedSearchQuery('dev', '2024-02-28', '2024-02-29'),
+    'is:pr is:merged author:dev merged:2024-02-28..2024-02-29');
+
+  const chunks = buildDateChunks('2023-12-28', '2024-12-28', 12);
+  assert.equal(chunks.length, 12);
+  let next = Date.parse('2023-12-28');
+  for (const [from, to] of chunks) {
+    assert.equal(Date.parse(from), next);
+    assert.ok(from <= to);
+    next = Date.parse(to) + 86_400_000;
+  }
+  assert.equal(next, Date.parse('2024-12-29'));
+  assert.throws(() => buildDateChunks('2024-03-01', '2024-02-29'), RangeError);
+  assert.throws(() => buildDateChunks('2024-02-28', '2024-02-29', 0), RangeError);
+});
+
+test('only capped windows split again, and the summary counts overlapping PRs once', async () => {
+  const pr = (number) => ({ number, repository: { nameWithOwner: 'org/repo' } });
+  const calls = [];
+  const result = await searchMergedWindow('2024-02-28', '2024-03-02', async (from, to) => {
+    calls.push([from, to]);
+    const capped = from === '2024-02-28' && from !== to;
+    const items = from === to ? [pr(from.endsWith('28') ? 1 : 2)] : [pr(2), pr(3)];
+    return { items, totalCount: items.length, truncated: capped };
+  });
+  assert.deepEqual(calls, [
+    ['2024-02-28', '2024-03-02'], ['2024-02-28', '2024-02-29'],
+    ['2024-02-28', '2024-02-28'], ['2024-02-29', '2024-02-29'], ['2024-03-01', '2024-03-02'],
+  ]);
+  const summary = summarizeMergedPrs(result.items, 'dev', result);
+  assert.equal(summary.totalExternal, 3);
+  assert.equal(summary.truncated, false);
+});
+
+test('a single capped day retains the warning and a complete search needs no retry', async () => {
+  for (const truncated of [true, false]) {
+    const response = { items: [], totalCount: truncated ? 1200 : 0, truncated };
+    let calls = 0;
+    const result = await searchMergedWindow('2026-01-01', truncated ? '2026-01-01' : '2026-12-31', async () => {
+      calls++;
+      return response;
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(result, response);
+  }
+});
+
+test('a shortfall after splitting a capped window keeps the warning', async () => {
+  const result = await searchMergedWindow('2024-02-28', '2024-02-29', async (from, to) => ({
+    items: [], totalCount: from === to ? 0 : 1100, truncated: from !== to,
+  }));
+  assert.equal(result.totalCount, 1100);
+  assert.equal(result.truncated, true);
 });
 
 test('summarizeMergedPrs excludes own repos case-insensitively and deduplicates', () => {
