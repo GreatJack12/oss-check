@@ -29,7 +29,13 @@ Options:
 --blurb        Print a plain-English application paragraph
 --json         Output structured JSON
 --target <n>   Custom PR target (default: 100)
+--fail-under <n>  Exit 1 if fewer than n external PRs have merged
 ```
+
+For CI, `oss-check octocat --json --fail-under 10` still prints the report
+and exits with status 1 below 10 merged external PRs, or 0 at 10 or more.
+The same threshold works with default, Markdown and blurb output. Use a
+non-negative integer. This gate is independent of the displayed `--target`.
 
 If you're signed in with [`gh`](https://cli.github.com/), the CLI automatically uses it (higher rate limits than the unauthenticated browser API and auto-detects your username when omitted).
 
