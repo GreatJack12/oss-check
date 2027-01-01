@@ -12,13 +12,13 @@ import {
   buildOpenSearchQuery,
   computeMedianMergeHours,
   DEFAULT_TARGET,
-  extractRepoFromItem,
   formatApplicationBlurb,
   formatCliReport,
   formatFindReport,
   formatMarkdownSummary,
   getDaysAgoDate,
   getWindowStartDate,
+  openExternalPrs,
   rankCandidateIssues,
   searchMergedWindow,
   summarizeMergedPrs,
@@ -68,6 +68,17 @@ function tryGhJson(args) {
   } catch {
     return null;
   }
+}
+
+// gh search prs doesn't expose review or merge state. Request them together
+// for the external results of the single, 50-PR search below.
+function getOpenStatuses(ids) {
+  const result = tryGhJson([
+    'api', 'graphql',
+    '-f', 'query=query($ids:[ID!]!) { nodes(ids:$ids) { ... on PullRequest { id reviewDecision mergeStateStatus } } }',
+    ...ids.flatMap((id) => ['-f', `ids[]=${id}`]),
+  ]);
+  return result?.data?.nodes;
 }
 
 // A large search can span multiple windows of the public search API quota.
@@ -211,27 +222,13 @@ async function main() {
       '--author', username,
       '--state', 'open',
       '--limit', '50',
-      '--json', 'repository,number,title,url',
+      '--json', 'id,repository,number,title,url',
     ]);
     if (Array.isArray(ghOpen)) {
-      openPrs = ghOpen
-        .map((p) => ({
-          repo: extractRepoFromItem(p),
-          number: p.number,
-          title: p.title,
-          url: p.url,
-        }))
-        .filter((p) => p.repo && !p.repo.toLowerCase().startsWith(`${username.toLowerCase()}/`));
+      openPrs = openExternalPrs(ghOpen, username, getOpenStatuses);
     } else {
       const restOpen = await fetchRestSearch(buildOpenSearchQuery(username), 1);
-      openPrs = restOpen.items
-        .map((p) => ({
-          repo: extractRepoFromItem(p),
-          number: p.number,
-          title: p.title,
-          url: p.html_url,
-        }))
-        .filter((p) => p.repo && !p.repo.toLowerCase().startsWith(`${username.toLowerCase()}/`));
+      openPrs = openExternalPrs(restOpen.items, username);
     }
   }
 

@@ -12,6 +12,7 @@ import {
   formatMergeSpeed,
   getDaysAgoDate,
   getWindowStartDate,
+  openExternalPrs,
   rankCandidateIssues,
   searchMergedWindow,
   summarizeMergedPrs,
@@ -131,6 +132,57 @@ test('summarizeMergedPrs marks 100 as eligible and 99 as pending, plus formats o
   const cli = formatCliReport(s100, [{ repo: 'org/x', number: 7, title: 'Fix bug', mergeStateStatus: 'DIRTY' }]);
   assert.match(cli, /ELIGIBLE/);
   assert.match(cli, /org\/x#7 \[CONFLICT\] Fix bug/);
+});
+
+test('open PRs use one status lookup for external IDs and preserve the search order', () => {
+  const pr = (id, repo) => ({ id, repository: { nameWithOwner: repo }, number: 7, title: id, url: id });
+  const items = [pr('a', 'org/a'), pr('own', 'DEV/private'), pr('b', 'org/b'), pr('c', 'other/c')];
+  const calls = [];
+  const open = openExternalPrs(items, 'dev', (ids) => {
+    calls.push(ids);
+    return [
+      { id: 'c', reviewDecision: null, mergeStateStatus: 'CLEAN' },
+      null,
+      { id: 'a', reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'DIRTY' },
+    ];
+  });
+  assert.deepEqual(calls, [['a', 'b', 'c']]);
+  assert.deepEqual(open, [
+    { repo: 'org/a', number: 7, title: 'a', url: 'a', reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'DIRTY' },
+    { repo: 'org/b', number: 7, title: 'b', url: 'b' },
+    { repo: 'other/c', number: 7, title: 'c', url: 'c', reviewDecision: null, mergeStateStatus: 'CLEAN' },
+  ]);
+});
+
+test('open PRs keep the basic fields on REST or when the status lookup fails', () => {
+  const pr = { number: 7, title: 'Fix', html_url: 'https://github.com/org/x/pull/7' };
+  const rest = { ...pr, repository_url: 'https://api.github.com/repos/org/x' };
+  const gh = { id: 'a', repository: { nameWithOwner: 'org/x' }, number: 7, title: 'Fix', url: pr.html_url };
+  const expected = [{ repo: 'org/x', number: 7, title: 'Fix', url: pr.html_url }];
+  assert.deepEqual(openExternalPrs([rest], 'dev'), expected);
+  assert.deepEqual(openExternalPrs([gh], 'dev', () => null), expected);
+  assert.deepEqual(openExternalPrs([gh], 'ORG', assert.fail), []);
+});
+
+test('the CLI shows review, conflict and unstable CI flags, including combinations', () => {
+  const summary = summarizeMergedPrs([], 'dev', { now: NOW });
+  const pr = { repo: 'org/x', title: 'Fix' };
+  const report = formatCliReport(summary, [
+    { ...pr, number: 1, reviewDecision: 'CHANGES_REQUESTED' },
+    { ...pr, number: 2, mergeStateStatus: 'DIRTY' },
+    { ...pr, number: 3, mergeStateStatus: 'UNSTABLE' },
+    { ...pr, number: 4, reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'DIRTY' },
+    { ...pr, number: 5, reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'UNSTABLE' },
+    { ...pr, number: 6, reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN' },
+  ]);
+  assert.deepEqual(report.split('\n').filter((line) => line.startsWith('  org/x#')), [
+    '  org/x#1 [CHANGES_REQUESTED] Fix',
+    '  org/x#2 [CONFLICT] Fix',
+    '  org/x#3 [CI_UNSTABLE] Fix',
+    '  org/x#4 [CHANGES_REQUESTED, CONFLICT] Fix',
+    '  org/x#5 [CHANGES_REQUESTED, CI_UNSTABLE] Fix',
+    '  org/x#6 Fix',
+  ]);
 });
 
 test('summarizeMergedPrs flags truncated search results', () => {

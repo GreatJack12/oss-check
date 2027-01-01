@@ -70,6 +70,31 @@ export function extractRepoFromItem(item) {
   return match ? match[1] : '';
 }
 
+/** Keep the open PR list usable when GitHub cannot return review details. */
+export function openExternalPrs(items, username, getStatuses) {
+  const owner = `${username.toLowerCase()}/`;
+  const external = items
+    .map((item) => ({ item, repo: extractRepoFromItem(item) }))
+    .filter(({ repo }) => repo && !repo.toLowerCase().startsWith(owner));
+
+  const ids = external.map(({ item }) => item.id).filter(Boolean);
+  const nodes = getStatuses && ids.length ? getStatuses(ids) : null;
+  const byId = new Map();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (node?.id) byId.set(node.id, node);
+  }
+  return external.map(({ item, repo }) => {
+    const status = byId.get(item.id);
+    return {
+      repo,
+      number: item.number,
+      title: item.title,
+      url: item.html_url || item.url,
+      ...(status && { reviewDecision: status.reviewDecision, mergeStateStatus: status.mergeStateStatus }),
+    };
+  });
+}
+
 /**
  * Builds the ordered list of 12 UTC month keys ending at `now`.
  */
