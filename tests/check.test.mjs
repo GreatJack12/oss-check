@@ -13,6 +13,8 @@ import {
   getDaysAgoDate,
   getWindowStartDate,
   openExternalPrs,
+  parseFailUnder,
+  thresholdExitCode,
   rankCandidateIssues,
   searchMergedWindow,
   summarizeMergedPrs,
@@ -222,4 +224,18 @@ test('buildFindIssuesQuery, rankCandidateIssues, and merge speed helpers work cl
 
   const report = formatFindReport(ranked, new Map([['e/f', 2]]));
   assert.match(report, /e\/f#4 \[c=0 · median merge 2\.0h\] fresh 0c/);
+});
+
+test('fail-under only fails below the threshold', () => {
+  assert.equal(thresholdExitCode(0), 0);
+  assert.equal(thresholdExitCode(0, parseFailUnder('0')), 0);
+  assert.equal(thresholdExitCode(9, 10), 1);
+  assert.equal(thresholdExitCode(10, 10), 0);
+  assert.equal(thresholdExitCode(11, 10), 0);
+});
+
+test('fail-under rejects missing, malformed and unsafe values', () => {
+  for (const value of [undefined, '', ' ', '-1', '1.5', '5x', '1e2', '--json', '9007199254740992']) {
+    assert.throws(() => parseFailUnder(value), /--fail-under/);
+  }
 });

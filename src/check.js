@@ -385,3 +385,14 @@ export function formatFindReport(issues, mergeSpeeds = new Map()) {
   }
   return lines.join('\n');
 }
+
+export function parseFailUnder(value) {
+  if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new Error('--fail-under requires a non-negative safe integer');
+  }
+  return Number(value);
+}
+
+export function thresholdExitCode(totalExternal, failUnder = 0) {
+  return totalExternal < failUnder ? 1 : 0;
+}

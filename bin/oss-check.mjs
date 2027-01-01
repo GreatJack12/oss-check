@@ -19,6 +19,8 @@ import {
   getDaysAgoDate,
   getWindowStartDate,
   openExternalPrs,
+  parseFailUnder,
+  thresholdExitCode,
   rankCandidateIssues,
   searchMergedWindow,
   summarizeMergedPrs,
@@ -55,6 +57,7 @@ function parseArgs(argv) {
     else if ((arg === '--lang' || arg === '--language') && argv[i + 1]) opts.language = argv[++i];
     else if (arg === '--days' && argv[i + 1]) opts.days = Number(argv[++i]);
     else if (arg === '--limit' && argv[i + 1]) opts.limit = Number(argv[++i]);
+    else if (arg === '--fail-under') opts.failUnder = parseFailUnder(argv[++i]);
     else if (arg === '--target' && argv[i + 1]) opts.target = Number(argv[++i]);
     else if (!arg.startsWith('-') && !opts.username) opts.username = arg.replace(/^@/, '').trim();
   }
@@ -164,6 +167,7 @@ async function main() {
         '  --markdown     Output a copy-paste markdown table',
         '  --blurb        Output a plain-English application paragraph',
         '  --json         Output structured JSON',
+        '  --fail-under <n>  Exit 1 below n merged external PRs (non-negative integer)',
         '  --target <n>   Custom PR target (default: 100)',
         '  -h, --help     Show help',
       ].join('\n'),
@@ -214,6 +218,8 @@ async function main() {
     totalCount,
     truncated,
   });
+
+  process.exitCode = thresholdExitCode(summary.totalExternal, opts.failUnder);
 
   let openPrs = null;
   if (opts.open) {
